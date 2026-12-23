@@ -63,6 +63,24 @@ const matchSchema = new mongoose.Schema(
       min: [0, "legalBalls cannot be negative"],
       validate: integerValidator,
     },
+    firstInningsScore: {
+      type: Number,
+      default: null,
+      min: [0, "firstInningsScore cannot be negative"],
+      validate: {
+        validator: (value) => value === null || Number.isInteger(value),
+        message: "{PATH} must be an integer or null",
+      },
+    },
+    target: {
+      type: Number,
+      default: null,
+      min: [1, "target must be at least 1"],
+      validate: {
+        validator: (value) => value === null || Number.isInteger(value),
+        message: "{PATH} must be an integer or null",
+      },
+    },
   },
   {
     timestamps: true,

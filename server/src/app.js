@@ -2,6 +2,9 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import authRoutes from "./routes/authRoutes.js";
+import matchRoutes from "./routes/matchRoutes.js";
+import predictionRoutes from "./routes/predictionRoutes.js";
+import chatRoutes from "./routes/chatRoutes.js";
 import { protect, adminOnly } from "./middleware/authMiddleware.js";
 
 const app = express();
@@ -28,6 +31,15 @@ app.get("/api/health", (req, res) => {
 
 // Authentication routes
 app.use("/api/auth", authRoutes);
+
+// Match routes
+app.use("/api/matches", matchRoutes);
+
+// Prediction and leaderboard routes
+app.use("/api/matches", predictionRoutes);
+
+// Fan chat and Ask the Match routes
+app.use("/api/matches", chatRoutes);
 
 // Temporary admin authorization test endpoint
 app.get("/api/admin/test", protect, adminOnly, (req, res) => {

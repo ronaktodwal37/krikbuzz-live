@@ -61,14 +61,26 @@ const run = async () => {
     await connectDB();
     await Match.init();
 
-    // Capture existing data counts to verify nothing pre-existing is altered
+    // Capture non-demo baseline counts (the live "demo" simulator inserts balls continuously)
+    const demoBefore = await Match.findOne({ matchId: "demo" })
+      .select("status currentInnings totalRuns wickets legalBalls")
+      .lean();
+    const demoBallCountBefore = demoBefore
+      ? await Ball.countDocuments({ matchId: "demo" })
+      : null;
+
     baselineCounts = {
       users: await User.countDocuments(),
-      matches: await Match.countDocuments(),
-      balls: await Ball.countDocuments(),
+      nonDemoMatches: await Match.countDocuments({ matchId: { $ne: "demo" } }),
+      nonDemoBalls: await Ball.countDocuments({ matchId: { $ne: "demo" } }),
+      demoExists: Boolean(demoBefore),
+      demoBallCount: demoBallCountBefore,
     };
     console.log(
-      `BASELINE: users=${baselineCounts.users}, matches=${baselineCounts.matches}, balls=${baselineCounts.balls}`
+      `BASELINE (excluding live demo): users=${baselineCounts.users}, nonDemoMatches=${baselineCounts.nonDemoMatches}, nonDemoBalls=${baselineCounts.nonDemoBalls}` +
+        (demoBefore
+          ? ` | demo: inn=${demoBefore.currentInnings}, score=${demoBefore.totalRuns}/${demoBefore.wickets}, balls=${demoBallCountBefore}`
+          : "")
     );
 
     // 0. Confirm replica set topology
@@ -502,25 +514,52 @@ const run = async () => {
         `CLEANUP: Deleted ${delBalls.deletedCount} Ball(s) and ${delMatches.deletedCount} Match(es) across ${createdMatchIds.length} test match(es)`
       );
 
+      const remainingTestBalls = await Ball.countDocuments({
+        matchId: { $in: createdMatchIds },
+      });
+      const remainingTestMatches = await Match.countDocuments({
+        matchId: { $in: createdMatchIds },
+      });
+
       if (baselineCounts) {
         const afterCounts = {
           users: await User.countDocuments(),
-          matches: await Match.countDocuments(),
-          balls: await Ball.countDocuments(),
+          nonDemoMatches: await Match.countDocuments({ matchId: { $ne: "demo" } }),
+          nonDemoBalls: await Ball.countDocuments({ matchId: { $ne: "demo" } }),
         };
+
+        const demoAfter = await Match.findOne({ matchId: "demo" })
+          .select("status currentInnings totalRuns wickets legalBalls")
+          .lean();
+        const demoBallCountAfter = demoAfter
+          ? await Ball.countDocuments({ matchId: "demo" })
+          : null;
+
+        const demoIntact =
+          !baselineCounts.demoExists ||
+          (Boolean(demoAfter) &&
+            demoBallCountAfter >= baselineCounts.demoBallCount);
+
         if (
+          remainingTestBalls === 0 &&
+          remainingTestMatches === 0 &&
           afterCounts.users === baselineCounts.users &&
-          afterCounts.matches === baselineCounts.matches &&
-          afterCounts.balls === baselineCounts.balls
+          afterCounts.nonDemoMatches === baselineCounts.nonDemoMatches &&
+          afterCounts.nonDemoBalls === baselineCounts.nonDemoBalls &&
+          demoIntact
         ) {
           console.log(
-            `PASS: Existing data intact (users=${afterCounts.users}, matches=${afterCounts.matches}, balls=${afterCounts.balls})`
+            `PASS: Test records cleaned up and existing data intact (users=${afterCounts.users}, nonDemoMatches=${afterCounts.nonDemoMatches}, nonDemoBalls=${afterCounts.nonDemoBalls}` +
+              (demoAfter
+                ? ` | demo: inn=${demoAfter.currentInnings}, score=${demoAfter.totalRuns}/${demoAfter.wickets}, balls=${demoBallCountAfter} >= ${baselineCounts.demoBallCount}`
+                : "") +
+              ")"
           );
           passed += 1;
         } else {
           failed += 1;
           console.error(
-            `FAIL: Baseline counts changed! before=${JSON.stringify(baselineCounts)} after=${JSON.stringify(afterCounts)}`
+            `FAIL: Cleanup or baseline check failed! remainingTestBalls=${remainingTestBalls}, remainingTestMatches=${remainingTestMatches}, before=${JSON.stringify(baselineCounts)}, after=${JSON.stringify({ ...afterCounts, demoExists: Boolean(demoAfter), demoBallCount: demoBallCountAfter })}`
           );
         }
       }
