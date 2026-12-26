@@ -1,10 +1,13 @@
-import "dotenv/config";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createServer } from "node:http";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
-import connectDB from "../src/config/db.js";
+import {
+  assertSafeTestMatchId,
+  connectVerifiedTestDB,
+  disconnectVerifiedTestDB,
+} from "./testDbGuard.js";
 import app from "../src/app.js";
 import User from "../src/models/User.js";
 import Match from "../src/models/Match.js";
@@ -20,6 +23,7 @@ const createdUserIds = [];
 
 const newMatchId = () => {
   const id = `test-chat-${crypto.randomUUID()}`;
+  assertSafeTestMatchId(id);
   createdMatchIds.push(id);
   return id;
 };
@@ -73,7 +77,7 @@ const run = async () => {
   let baselineUsers = 0;
 
   try {
-    await connectDB();
+    await connectVerifiedTestDB();
     await Match.init();
     await ChatMessage.init();
 
@@ -395,6 +399,9 @@ const run = async () => {
     }
 
     if (mongoose.connection.readyState === 1) {
+      for (const id of createdMatchIds) {
+        assertSafeTestMatchId(id);
+      }
       const delChats =
         createdMatchIds.length > 0
           ? await ChatMessage.deleteMany({ matchId: { $in: createdMatchIds } })
@@ -426,7 +433,7 @@ const run = async () => {
     }
 
     if (mongoose.connection.readyState !== 0) {
-      await mongoose.disconnect();
+      await disconnectVerifiedTestDB();
       console.log("CLEANUP: MongoDB disconnected");
     }
 

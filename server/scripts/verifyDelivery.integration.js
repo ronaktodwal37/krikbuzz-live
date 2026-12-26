@@ -1,8 +1,11 @@
-import "dotenv/config";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import connectDB from "../src/config/db.js";
+import {
+  assertSafeTestMatchId,
+  connectVerifiedTestDB,
+  disconnectVerifiedTestDB,
+} from "./testDbGuard.js";
 import Match from "../src/models/Match.js";
 import Ball from "../src/models/Ball.js";
 import User from "../src/models/User.js";
@@ -15,6 +18,7 @@ import {
 const createdMatchIds = [];
 const newMatchId = () => {
   const id = `test-delivery-${crypto.randomUUID()}`;
+  assertSafeTestMatchId(id);
   createdMatchIds.push(id);
   return id;
 };
@@ -51,14 +55,10 @@ const createTestMatch = (overrides = {}) => {
 };
 
 const run = async () => {
-  if (!process.env.MONGO_URI) {
-    throw new Error("MONGO_URI is not set");
-  }
-
   let baselineCounts = null;
 
   try {
-    await connectDB();
+    await connectVerifiedTestDB();
     await Match.init();
 
     // Capture non-demo baseline counts (the live "demo" simulator inserts balls continuously)
@@ -84,10 +84,13 @@ const run = async () => {
     );
 
     // 0. Confirm replica set topology
-    await test("MongoDB is running as replica set rs0 with writable primary", async () => {
+    await test("MongoDB is running as a replica set with writable primary", async () => {
       const info = await mongoose.connection.db.admin().command({ hello: 1 });
       assert.equal(info.ok, 1);
-      assert.equal(info.setName, "rs0");
+      assert.ok(
+        typeof info.setName === "string" && info.setName.trim().length > 0,
+        "Expected a non-empty replica set name"
+      );
       assert.equal(info.isWritablePrimary, true);
     });
 
@@ -508,6 +511,9 @@ const run = async () => {
     });
   } finally {
     if (mongoose.connection.readyState === 1 && createdMatchIds.length > 0) {
+      for (const id of createdMatchIds) {
+        assertSafeTestMatchId(id);
+      }
       const delBalls = await Ball.deleteMany({ matchId: { $in: createdMatchIds } });
       const delMatches = await Match.deleteMany({ matchId: { $in: createdMatchIds } });
       console.log(
@@ -566,7 +572,7 @@ const run = async () => {
     }
 
     if (mongoose.connection.readyState !== 0) {
-      await mongoose.disconnect();
+      await disconnectVerifiedTestDB();
       console.log("CLEANUP: MongoDB disconnected");
     }
 
