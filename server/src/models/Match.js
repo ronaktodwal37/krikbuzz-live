@@ -1,8 +1,13 @@
 import mongoose from "mongoose";
+import { resolveBattingOrder } from "../utils/matchToss.js";
 
 const integerValidator = {
   validator: Number.isInteger,
   message: "{PATH} must be an integer",
+};
+
+const optionalShortNameValidator = {
+  maxlength: [10, "{PATH} must be at most 10 characters"],
 };
 
 const matchSchema = new mongoose.Schema(
@@ -23,15 +28,65 @@ const matchSchema = new mongoose.Schema(
       required: [true, "teamB is required"],
       trim: true,
     },
+    teamAShort: {
+      type: String,
+      trim: true,
+      default: "",
+      ...optionalShortNameValidator,
+    },
+    teamBShort: {
+      type: String,
+      trim: true,
+      default: "",
+      ...optionalShortNameValidator,
+    },
+    totalOvers: {
+      type: Number,
+      default: 20,
+      min: [1, "totalOvers must be at least 1"],
+      max: [50, "totalOvers cannot exceed 50"],
+      validate: integerValidator,
+    },
+    tossWinner: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    tossDecision: {
+      type: String,
+      enum: {
+        values: ["bat", "bowl", null],
+        message: 'tossDecision must be "bat", "bowl", or null',
+      },
+      default: null,
+    },
+    firstBattingTeam: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    secondBattingTeam: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     status: {
       type: String,
-      enum: ["upcoming", "live", "completed"],
+      enum: ["upcoming", "live", "paused", "completed"],
       default: "upcoming",
     },
     currentInnings: {
       type: Number,
       default: 1,
       min: [1, "currentInnings must be at least 1"],
+      validate: integerValidator,
+    },
+    // Monotonically increasing match cycle number for continuously cycling demo matches.
+    // Legacy documents without `cycle` are treated as cycle 1.
+    cycle: {
+      type: Number,
+      default: 1,
+      min: [1, "cycle must be at least 1"],
       validate: integerValidator,
     },
     battingTeam: {
@@ -81,6 +136,29 @@ const matchSchema = new mongoose.Schema(
         message: "{PATH} must be an integer or null",
       },
     },
+    result: {
+      type: String,
+      trim: true,
+      default: null,
+      maxlength: [200, "result must be at most 200 characters"],
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    startedAt: {
+      type: Date,
+      default: null,
+    },
+    pausedAt: {
+      type: Date,
+      default: null,
+    },
+    completedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -99,17 +177,44 @@ const matchSchema = new mongoose.Schema(
   }
 );
 
-// Ensure teamA and teamB are not the same team (case-insensitive)
+// Ensure teamA and teamB differ (case-insensitive) and derive canonical
+// server-side batting order from optional toss configuration.
 matchSchema.pre("validate", function () {
   if (typeof this.teamA !== "string" || typeof this.teamB !== "string") {
     return;
   }
 
-  const teamA = this.teamA.trim().toLowerCase();
-  const teamB = this.teamB.trim().toLowerCase();
+  const teamA = this.teamA.trim();
+  const teamB = this.teamB.trim();
 
-  if (teamA && teamB && teamA === teamB) {
+  if (!teamA || !teamB) {
+    return;
+  }
+
+  if (teamA.toLowerCase() === teamB.toLowerCase()) {
     this.invalidate("teamB", "teamA and teamB must be different teams");
+    return;
+  }
+
+  const hasToss =
+    (typeof this.tossWinner === "string" && this.tossWinner.trim() !== "") ||
+    (typeof this.tossDecision === "string" && this.tossDecision.trim() !== "");
+
+  if (hasToss || this.isNew) {
+    try {
+      const resolved = resolveBattingOrder({
+        teamA,
+        teamB,
+        tossWinner: this.tossWinner,
+        tossDecision: this.tossDecision,
+      });
+      this.tossWinner = resolved.tossWinner;
+      this.tossDecision = resolved.tossDecision;
+      this.firstBattingTeam = resolved.firstBattingTeam;
+      this.secondBattingTeam = resolved.secondBattingTeam;
+    } catch (error) {
+      this.invalidate(error.field || "tossWinner", error.message);
+    }
   }
 });
 

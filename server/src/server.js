@@ -72,13 +72,28 @@ const startServer = async () => {
       });
     });
 
-    // 5. Start simulator only after DB, demo match, and WebSocket are ready
-    //    (never restart a completed match on server restart)
-    if (demoMatch.status === "live") {
-      startSimulator(DEMO_MATCH_ID);
+    // 5. Start simulator only after DB, demo match, and WebSocket are ready.
+    //    - A live match starts immediately and auto-cycles after completion unless DEMO_AUTO_CYCLE=false.
+    //    - A pre-existing completed match is NEVER modified or restarted unless DEMO_AUTO_CYCLE=true is explicitly set.
+    const simulatorEnabled =
+      String(process.env.SIMULATOR_ENABLED || "true").toLowerCase() !== "false";
+    const explicitAutoCycle =
+      String(process.env.DEMO_AUTO_CYCLE || "").toLowerCase() === "true";
+
+    if (!simulatorEnabled) {
+      console.log("[Simulator] Disabled via SIMULATOR_ENABLED=false.");
+    } else if (demoMatch.status === "live") {
+      const autoCycle =
+        String(process.env.DEMO_AUTO_CYCLE || "true").toLowerCase() !== "false";
+      startSimulator(DEMO_MATCH_ID, { autoCycle });
+    } else if (demoMatch.status === "completed" && explicitAutoCycle) {
+      console.log(
+        `[Simulator] Demo match "${DEMO_MATCH_ID}" is completed; DEMO_AUTO_CYCLE=true explicitly enabled next cycle.`
+      );
+      startSimulator(DEMO_MATCH_ID, { autoCycle: true });
     } else {
       console.log(
-        `[Simulator] Demo match "${DEMO_MATCH_ID}" has status "${demoMatch.status}". Skipping simulator startup.`
+        `[Simulator] Demo match "${DEMO_MATCH_ID}" has status "${demoMatch.status}". Preserving completed match and skipping simulator startup.`
       );
     }
   } catch (error) {

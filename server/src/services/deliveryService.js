@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
 import { calculateDelivery } from "./scoringService.js";
+import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
 
 const MAX_TXN_RETRIES = 8;
 
@@ -86,9 +87,9 @@ const deliveriesMatch = (existingBall, incomingDelivery) => {
  * for a given matchId and innings within the supplied transaction session.
  * Returns strictly 0/0/0 when ballCount is 0.
  */
-const aggregateInningsState = async (matchId, innings, session) => {
+const aggregateInningsState = async (matchId, cycle, innings, session) => {
   const rows = await Ball.aggregate([
-    { $match: { matchId, innings } },
+    { $match: { matchId, ...buildCycleFilter(cycle), innings } },
     {
       $group: {
         _id: null,
@@ -203,8 +204,9 @@ const reconcileMatchInSession = async (matchId, session) => {
     throw createServiceError("MATCH_NOT_FOUND", `Match not found: ${matchId}`);
   }
 
+  const cycle = normalizeCycle(match);
   const innings = match.currentInnings;
-  const aggregate = await aggregateInningsState(matchId, innings, session);
+  const aggregate = await aggregateInningsState(matchId, cycle, innings, session);
   const comparison = compareScoreboards(match, aggregate);
 
   if (comparison.isEqual) {
@@ -224,6 +226,7 @@ const reconcileMatchInSession = async (matchId, session) => {
   const updated = await Match.findOneAndUpdate(
     {
       matchId,
+      ...buildCycleFilter(cycle),
       currentInnings: innings,
       totalRuns: { $lte: target.totalRuns },
       wickets: { $lte: target.wickets },
@@ -364,10 +367,12 @@ export const recordDelivery = async (matchId, delivery, options = {}) => {
 
         assertMatchIsLive(match);
 
-        // 3. Read and verify current-innings scoreboard from Ball log
+        // 3. Read and verify current-innings scoreboard from Ball log (scoped to cycle)
+        const cycle = normalizeCycle(match);
         const innings = match.currentInnings;
         const aggregate = await aggregateInningsState(
           normalizedMatchId,
+          cycle,
           innings,
           session
         );
@@ -383,7 +388,7 @@ export const recordDelivery = async (matchId, delivery, options = {}) => {
           );
         }
 
-        // 4. Calculate next sequence number across the match
+        // 4. Calculate next sequence number globally across the match (never reset on new cycle)
         const lastBall = await Ball.findOne({ matchId: normalizedMatchId })
           .sort({ seq: -1 })
           .select("seq")
@@ -411,6 +416,7 @@ export const recordDelivery = async (matchId, delivery, options = {}) => {
           [
             {
               ...calculated.ballData,
+              cycle,
               idempotencyKey,
             },
           ],
@@ -421,6 +427,7 @@ export const recordDelivery = async (matchId, delivery, options = {}) => {
         const updatedMatch = await Match.findOneAndUpdate(
           {
             matchId: normalizedMatchId,
+            ...buildCycleFilter(cycle),
             status: "live",
             currentInnings: innings,
             totalRuns: { $lte: calculated.updatedMatch.totalRuns },

@@ -1,16 +1,47 @@
 import { WebSocketServer, WebSocket } from "ws";
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
+import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
+import {
+  getAllowedClientOrigin,
+  getTrustedSocketIp,
+  isExactAllowedOrigin,
+  normalizeIp,
+} from "../utils/security.js";
 
 const MATCH_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
 const HEARTBEAT_INTERVAL_MS = 30000;
+const MAX_PAYLOAD_BYTES = 4096; // 4 KB max incoming client message
+const MAX_CONNECTIONS_PER_IP = 10; // Single-process per-IP cap
 
 let wss = null;
 let heartbeatTimer = null;
 
 // Map<matchId, Set<ClientState>>
 const subscriptions = new Map();
+// Map<ip, number> (tracks open/active WebSocket connections per trusted socket IP)
+const connectionsByIp = new Map();
+
+const getSocketIp = (req) => getTrustedSocketIp(req);
+
+const incrementIpConnection = (ip) => {
+  const next = (connectionsByIp.get(ip) || 0) + 1;
+  connectionsByIp.set(ip, next);
+  return next;
+};
+
+const decrementIpConnection = (ip) => {
+  const current = connectionsByIp.get(ip) || 0;
+  if (current <= 1) {
+    connectionsByIp.delete(ip);
+  } else {
+    connectionsByIp.set(ip, current - 1);
+  }
+};
+
+export const getActiveConnectionCount = (ip) =>
+  ip ? connectionsByIp.get(normalizeIp(ip)) || 0 : Array.from(connectionsByIp.values()).reduce((sum, n) => sum + n, 0);
 
 export const serializeBall = (ball) => {
   const doc = typeof ball?.toObject === "function" ? ball.toObject() : ball;
@@ -22,6 +53,7 @@ export const serializeBall = (ball) => {
     _id: doc._id,
     matchId: doc.matchId,
     seq: doc.seq,
+    cycle: normalizeCycle(doc),
     innings: doc.innings,
     over: doc.over,
     ballInOver: doc.ballInOver,
@@ -119,6 +151,33 @@ const parseConnectionParams = (rawUrl) => {
 };
 
 const handleConnection = async (ws, req) => {
+  const ip = getSocketIp(req);
+  let connectionReleased = false;
+
+  const releaseConnection = () => {
+    if (connectionReleased) {
+      return;
+    }
+    connectionReleased = true;
+    decrementIpConnection(ip);
+  };
+
+  // Track connection count defensively and guard against race bursts during upgrade
+  if ((connectionsByIp.get(ip) || 0) >= MAX_CONNECTIONS_PER_IP) {
+    safeSendJson(ws, {
+      type: "error",
+      message: "Too many connections from this IP.",
+    });
+    ws.close(1008, "Too many connections.");
+    return;
+  }
+
+  incrementIpConnection(ip);
+  ws.once("close", releaseConnection);
+  ws.once("error", () => {
+    releaseConnection();
+  });
+
   const parsed = parseConnectionParams(req.url);
   if (parsed.error) {
     safeSendJson(ws, { type: "error", message: parsed.error });
@@ -182,12 +241,12 @@ const handleConnection = async (ws, req) => {
   });
 
   try {
-    const exists = await Match.exists({ matchId });
+    const match = await Match.findOne({ matchId }).select("cycle").lean();
     if (ws.readyState !== WebSocket.OPEN) {
       return;
     }
 
-    if (!exists) {
+    if (!match) {
       safeSendJson(ws, { type: "error", message: "Match not found." });
       ws.close(1008, "Match not found.");
       return;
@@ -197,8 +256,10 @@ const handleConnection = async (ws, req) => {
     // Live broadcasts received while isReplaying=true are buffered and deduplicated by seq.
     addClient(client);
 
+    const cycle = normalizeCycle(match);
     const missedBalls = await Ball.find({
       matchId,
+      ...buildCycleFilter(cycle),
       seq: { $gt: since },
     })
       .sort({ seq: 1 })
@@ -244,6 +305,28 @@ export const initWebSocket = (httpServer) => {
   wss = new WebSocketServer({
     server: httpServer,
     path: "/ws",
+    maxPayload: MAX_PAYLOAD_BYTES,
+    verifyClient: ({ req }, callback) => {
+      // Origin validation is CSRF/CSWSH hardening for browsers, NOT authentication.
+      // Missing Origin is deliberately permitted for non-browser clients (CLI/monitoring).
+      const origin = req.headers.origin;
+      if (origin !== undefined && origin !== "") {
+        const allowedOrigin = getAllowedClientOrigin();
+        if (!isExactAllowedOrigin(origin, allowedOrigin)) {
+          callback(false, 403, "Forbidden origin");
+          return;
+        }
+      }
+
+      // Per-IP cap using trusted socket address (ignores arbitrary X-Forwarded-For).
+      const ip = getSocketIp(req);
+      if ((connectionsByIp.get(ip) || 0) >= MAX_CONNECTIONS_PER_IP) {
+        callback(false, 429, "Too many connections from this IP");
+        return;
+      }
+
+      callback(true);
+    },
   });
 
   wss.on("connection", (ws, req) => {
@@ -272,6 +355,7 @@ export const initWebSocket = (httpServer) => {
       heartbeatTimer = null;
     }
     subscriptions.clear();
+    connectionsByIp.clear();
   });
 
   console.log("WebSocket server initialized on path /ws");
@@ -402,8 +486,16 @@ export const broadcastMatchUpdate = (matchId, match) => {
     type: "match_update",
     data: {
       matchId: doc.matchId,
+      cycle: normalizeCycle(doc),
       teamA: doc.teamA,
       teamB: doc.teamB,
+      teamAShort: doc.teamAShort ?? "",
+      teamBShort: doc.teamBShort ?? "",
+      totalOvers: doc.totalOvers ?? 20,
+      tossWinner: doc.tossWinner ?? null,
+      tossDecision: doc.tossDecision ?? null,
+      firstBattingTeam: doc.firstBattingTeam ?? "",
+      secondBattingTeam: doc.secondBattingTeam ?? "",
       status: doc.status,
       currentInnings: doc.currentInnings,
       battingTeam: doc.battingTeam,
@@ -413,6 +505,10 @@ export const broadcastMatchUpdate = (matchId, match) => {
       legalBalls: doc.legalBalls,
       firstInningsScore: doc.firstInningsScore ?? null,
       target: doc.target ?? null,
+      result: doc.result ?? null,
+      startedAt: doc.startedAt ?? null,
+      pausedAt: doc.pausedAt ?? null,
+      completedAt: doc.completedAt ?? null,
       updatedAt: doc.updatedAt,
     },
   };
@@ -452,5 +548,6 @@ export const closeWebSocket = () =>
     }
 
     subscriptions.clear();
+    connectionsByIp.clear();
     activeServer.close(() => resolve());
   });

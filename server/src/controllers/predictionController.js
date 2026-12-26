@@ -15,7 +15,8 @@ const predictionSchema = z.object({
   over: z
     .number({ error: "over must be a number" })
     .int("over must be an integer")
-    .min(0, "over must be a non-negative integer"),
+    .min(0, "over must be a non-negative integer")
+    .max(49, "over must be at most 49"),
   bucket: z.enum(PREDICTION_BUCKETS, {
     error: 'bucket must be one of "0-5", "6-10", or "11+"',
   }),

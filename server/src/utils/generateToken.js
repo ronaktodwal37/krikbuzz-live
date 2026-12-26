@@ -8,6 +8,7 @@ const generateToken = (userId) => {
   }
 
   return jwt.sign({ sub: userId.toString() }, secret, {
+    algorithm: "HS256",
     expiresIn: process.env.JWT_EXPIRES_IN || "7d",
   });
 };

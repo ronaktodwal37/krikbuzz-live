@@ -6,9 +6,12 @@ import {
   answerMatchQuestion,
 } from "./geminiService.js";
 import { broadcastChatMessage } from "./websocketService.js";
+import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
 
 const RATE_LIMIT_MAX_MESSAGES = 5;
 const RATE_LIMIT_WINDOW_MS = 10000;
+const RATE_LIMIT_MAX_KEYS = 10000;
+const RATE_LIMIT_CLEANUP_INTERVAL_MS = 60 * 1000;
 const RECENT_BALLS_LIMIT = 18;
 const CHAT_HISTORY_LIMIT = 50;
 
@@ -24,11 +27,51 @@ const createServiceError = (code, message, statusCode, extra = {}) => {
   return error;
 };
 
-const getRateEntry = (userKey, now) => {
+/**
+ * Removes expired timestamps (> 10s old) and deletes entries ONLY when both
+ * `timestamps.length === 0` AND `inFlight === 0`.
+ * Never deletes active reservations or unexpired quota history.
+ */
+export const pruneExpiredChatRateLimits = (now = Date.now()) => {
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  for (const [userKey, entry] of userRateLimits) {
+    if (entry.timestamps.length > 0) {
+      entry.timestamps = entry.timestamps.filter((ts) => ts > cutoff);
+    }
+    if (entry.timestamps.length === 0 && entry.inFlight === 0) {
+      userRateLimits.delete(userKey);
+    }
+  }
+};
+
+// Periodic sweep so idle entries from one-off users do not accumulate indefinitely.
+// unref() guarantees the timer never keeps the Node.js process alive.
+const chatRateLimitCleanupTimer = setInterval(() => {
+  pruneExpiredChatRateLimits(Date.now());
+}, RATE_LIMIT_CLEANUP_INTERVAL_MS);
+if (typeof chatRateLimitCleanupTimer.unref === "function") {
+  chatRateLimitCleanupTimer.unref();
+}
+
+const getRateEntry = (userKey, now, { enforceCapacity = false } = {}) => {
   let entry = userRateLimits.get(userKey);
   if (!entry) {
+    if (enforceCapacity && userRateLimits.size >= RATE_LIMIT_MAX_KEYS) {
+      pruneExpiredChatRateLimits(now);
+      if (userRateLimits.size >= RATE_LIMIT_MAX_KEYS) {
+        // Fail safely without evicting active reservations or unexpired quota history
+        throw createServiceError(
+          "RATE_LIMIT_CAPACITY_EXCEEDED",
+          "Chat is temporarily busy. Please try again in a moment.",
+          503,
+          { retryAfterSeconds: Math.max(1, Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)) }
+        );
+      }
+    }
+
     entry = { timestamps: [], inFlight: 0 };
     userRateLimits.set(userKey, entry);
+    return entry;
   }
 
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
@@ -54,7 +97,7 @@ const cleanupRateEntry = (userKey, entry) => {
 const reserveRateLimitSlot = (userId) => {
   const userKey = userId.toString();
   const now = Date.now();
-  const entry = getRateEntry(userKey, now);
+  const entry = getRateEntry(userKey, now, { enforceCapacity: true });
 
   if (entry.timestamps.length + entry.inFlight >= RATE_LIMIT_MAX_MESSAGES) {
     const oldestTs = entry.timestamps[0];
@@ -200,10 +243,12 @@ const calculateRunRate = (totalRuns, legalBalls) =>
   legalBalls === 0 ? 0 : Number((totalRuns / (legalBalls / 6)).toFixed(2));
 
 const buildMatchContext = async (match) => {
+  const cycle = normalizeCycle(match);
   const innings = match.currentInnings;
 
   const ballsInInnings = await Ball.find({
     matchId: match.matchId,
+    ...buildCycleFilter(cycle),
     innings,
   })
     .sort({ seq: 1 })
@@ -315,3 +360,5 @@ export const askMatch = async ({ matchId, question }) => {
 export const resetChatRateLimits = () => {
   userRateLimits.clear();
 };
+
+export const getChatRateLimitSize = () => userRateLimits.size;

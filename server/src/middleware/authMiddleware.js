@@ -27,7 +27,7 @@ export const protect = async (req, res, next) => {
 
     let decoded;
     try {
-      decoded = jwt.verify(token, secret);
+      decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
     } catch (error) {
       if (error.name === "TokenExpiredError") {
         return res.status(401).json({

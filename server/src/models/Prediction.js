@@ -25,6 +25,14 @@ const predictionSchema = new mongoose.Schema(
       min: [1, "innings must be at least 1"],
       validate: integerValidator,
     },
+    // Isolates predictions across cycles of an always-live match.
+    // Legacy documents without `cycle` are treated as cycle 1.
+    cycle: {
+      type: Number,
+      default: 1,
+      min: [1, "cycle must be at least 1"],
+      validate: integerValidator,
+    },
     // Zero-indexed over number matching scoringService.js: Math.floor(legalBalls / 6)
     over: {
       type: Number,
@@ -73,14 +81,16 @@ const predictionSchema = new mongoose.Schema(
   }
 );
 
-// One prediction per user per over per innings per match
+// One prediction per user per over per innings per cycle per match.
+// NOTE: On an existing DB with the legacy 4-field unique index, drop the old
+// index manually only when migrating that DB to multi-cycle mode.
 predictionSchema.index(
-  { matchId: 1, userId: 1, innings: 1, over: 1 },
+  { matchId: 1, cycle: 1, userId: 1, innings: 1, over: 1 },
   { unique: true }
 );
 
-// Fast lookup when settling an over
-predictionSchema.index({ matchId: 1, innings: 1, over: 1, isSettled: 1 });
+// Fast lookup when settling an over within a cycle
+predictionSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1, isSettled: 1 });
 
 const Prediction = mongoose.model("Prediction", predictionSchema);
 

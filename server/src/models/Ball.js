@@ -24,6 +24,14 @@ const ballSchema = new mongoose.Schema(
       min: [1, "innings must be at least 1"],
       validate: integerValidator,
     },
+    // Match cycle identifier (defaults to 1 for backward compatibility).
+    // `seq` remains globally unique and monotonically increasing across cycles.
+    cycle: {
+      type: Number,
+      default: 1,
+      min: [1, "cycle must be at least 1"],
+      validate: integerValidator,
+    },
     over: {
       type: Number,
       required: [true, "over is required"],
@@ -81,6 +89,17 @@ const ballSchema = new mongoose.Schema(
       type: String,
       default: "",
       trim: true,
+    },
+    commentaryStatus: {
+      type: String,
+      enum: ["none", "pending", "completed", "failed"],
+      default: "none",
+    },
+    commentaryAttempts: {
+      type: Number,
+      default: 0,
+      min: [0, "commentaryAttempts cannot be negative"],
+      validate: integerValidator,
     },
     // Optional client-supplied key to make delivery retries idempotent.
     // Kept optional for backward compatibility; enforced as required by deliveryService.
@@ -217,6 +236,10 @@ ballSchema.index(
     partialFilterExpression: { idempotencyKey: { $type: "string" } },
   }
 );
+
+// Support cycle-scoped innings aggregates and pending commentary recovery.
+ballSchema.index({ matchId: 1, cycle: 1, innings: 1, seq: 1 });
+ballSchema.index({ matchId: 1, commentaryStatus: 1, seq: -1 });
 
 const Ball = mongoose.model("Ball", ballSchema);
 

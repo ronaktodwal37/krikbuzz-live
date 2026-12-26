@@ -1,7 +1,26 @@
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import User from "../models/User.js";
 import generateToken from "../utils/generateToken.js";
+
+const BCRYPT_SALT_ROUNDS = 10;
+let dummyPasswordHashPromise = null;
+
+const getDummyPasswordHash = () => {
+  if (!dummyPasswordHashPromise) {
+    dummyPasswordHashPromise = bcrypt
+      .hash(crypto.randomBytes(32).toString("hex"), BCRYPT_SALT_ROUNDS)
+      .catch((error) => {
+        dummyPasswordHashPromise = null;
+        throw error;
+      });
+  }
+  return dummyPasswordHashPromise;
+};
+
+// Warm up once asynchronously at module load without blocking imports or causing unhandled rejections
+void getDummyPasswordHash().catch(() => {});
 
 const signupSchema = z.object({
   name: z
@@ -66,7 +85,7 @@ export const signup = async (req, res, next) => {
       });
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(BCRYPT_SALT_ROUNDS);
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // Public signup must always assign role "fan" regardless of request body
@@ -110,6 +129,9 @@ export const login = async (req, res, next) => {
     const user = await User.findOne({ email }).select("+password");
 
     if (!user) {
+      // Equalize the expensive bcrypt comparison work without claiming constant wall-clock time
+      const dummyHash = await getDummyPasswordHash();
+      await bcrypt.compare(password, dummyHash);
       return res.status(401).json({
         message: "Invalid email or password.",
       });

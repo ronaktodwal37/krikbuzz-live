@@ -1,5 +1,6 @@
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
+import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
 
 const MATCH_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
@@ -8,7 +9,7 @@ export const getMatches = async (req, res, next) => {
   try {
     const matches = await Match.find({})
       .sort({ createdAt: -1 })
-      .select("-__v")
+      .select("-__v -createdBy")
       .lean();
 
     return res.status(200).json({ matches });
@@ -48,15 +49,17 @@ export const getMatchBalls = async (req, res, next) => {
       }
     }
 
-    const matchExists = await Match.exists({ matchId });
-    if (!matchExists) {
+    const match = await Match.findOne({ matchId }).select("cycle").lean();
+    if (!match) {
       return res.status(404).json({
         message: "Match not found.",
       });
     }
 
+    const cycle = normalizeCycle(match);
     const balls = await Ball.find({
       matchId,
+      ...buildCycleFilter(cycle),
       seq: { $gt: since },
     })
       .sort({ seq: 1 })
