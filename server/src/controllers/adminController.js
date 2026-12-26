@@ -123,7 +123,7 @@ export const createMatch = async (req, res, next) => {
       });
     }
 
-    const match = await createAdminMatch(parsed.data, req.user._id);
+    const match = await createAdminMatch(parsed.data, req.user);
     return res.status(201).json({ match });
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -140,7 +140,7 @@ export const listMatches = async (req, res, next) => {
       });
     }
 
-    const result = await listAdminMatches(parsed.data);
+    const result = await listAdminMatches({ ...parsed.data, actor: req.user });
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -152,7 +152,7 @@ export const getMatchDetails = async (req, res, next) => {
     const matchId = parseMatchId(req, res);
     if (!matchId) return undefined;
 
-    const details = await getAdminMatchDetails(matchId);
+    const details = await getAdminMatchDetails(matchId, undefined, req.user);
     return res.status(200).json(details);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -167,7 +167,7 @@ export const getArchivedCycleController = async (req, res, next) => {
     const cycle = parseCycleParam(req, res);
     if (cycle === null) return undefined;
 
-    const details = await getAdminArchivedCycle(matchId, cycle);
+    const details = await getAdminArchivedCycle(matchId, cycle, undefined, req.user);
     return res.status(200).json(details);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -187,7 +187,7 @@ export const startMatchController = async (req, res, next) => {
       });
     }
 
-    const result = await startAdminMatch(matchId, req.user._id, parsed.data);
+    const result = await startAdminMatch(matchId, req.user, parsed.data);
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -199,7 +199,7 @@ export const pauseMatchController = async (req, res, next) => {
     const matchId = parseMatchId(req, res);
     if (!matchId) return undefined;
 
-    const result = await pauseAdminMatch(matchId, req.user._id);
+    const result = await pauseAdminMatch(matchId, req.user);
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -219,7 +219,7 @@ export const resumeMatchController = async (req, res, next) => {
       });
     }
 
-    const result = await resumeAdminMatch(matchId, req.user._id, parsed.data);
+    const result = await resumeAdminMatch(matchId, req.user, parsed.data);
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -239,7 +239,7 @@ export const completeMatchController = async (req, res, next) => {
       });
     }
 
-    const result = await completeAdminMatch(matchId, req.user._id, parsed.data);
+    const result = await completeAdminMatch(matchId, req.user, parsed.data);
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -251,7 +251,7 @@ export const nextCycleMatchController = async (req, res, next) => {
     const matchId = parseMatchId(req, res);
     if (!matchId) return undefined;
 
-    const result = await startNextCycleAdminMatch(matchId, req.user._id);
+    const result = await startNextCycleAdminMatch(matchId, req.user);
     return res.status(200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -271,7 +271,7 @@ export const simulateMatch = async (req, res, next) => {
       });
     }
 
-    const result = await simulateAdminMatch(matchId, req.user._id, parsed.data);
+    const result = await simulateAdminMatch(matchId, req.user, parsed.data);
     return res.status(parsed.data.action === "step" ? 201 : 200).json(result);
   } catch (error) {
     return handleServiceError(error, res, next);

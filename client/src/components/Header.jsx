@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
+import {
+  canAccessAdminPanel,
+  isDemoAdmin,
+  getRoleLabel,
+} from "../utils/roles.js";
 
 const NAV_ITEMS = [
   { id: "home", label: "Home" },
@@ -28,7 +33,8 @@ export const Header = ({
   onOpenAuth,
 }) => {
   const { user, isAuthenticated, loading, logout } = useAuth();
-  const isAdmin = isAuthenticated && user?.role === "admin";
+  const isAdmin = isAuthenticated && canAccessAdminPanel(user);
+  const showDemoAdminBadge = isAuthenticated && isDemoAdmin(user);
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -130,6 +136,9 @@ export const Header = ({
                   {getInitials(user.name)}
                 </span>
                 <span className="user-name">{user.name}</span>
+                {showDemoAdminBadge && (
+                  <span className="demo-admin-badge">DEMO ADMIN</span>
+                )}
                 <span className="user-caret" aria-hidden="true">
                   ▾
                 </span>
@@ -140,7 +149,11 @@ export const Header = ({
                   <div className="user-dropdown-meta">
                     <p className="user-dropdown-name">{user.name}</p>
                     <p className="user-dropdown-email">{user.email}</p>
-                    <span className="role-badge">{user.role}</span>
+                    <span
+                      className={`role-badge ${showDemoAdminBadge ? "is-demo-admin" : ""}`}
+                    >
+                      {getRoleLabel(user.role)}
+                    </span>
                   </div>
                   <button
                     type="button"

@@ -3,6 +3,7 @@ import {
   formatOvers,
   formatRunRate,
 } from "../utils/cricket.js";
+import { isDemoMatch } from "../utils/roles.js";
 import { ConnectionStatus } from "./ConnectionStatus.jsx";
 
 const STATUS_LABELS = {
@@ -47,6 +48,9 @@ export const Scoreboard = ({
             {match.status === "paused" && <span className="paused-dot" aria-hidden="true" />}
             {statusLabel}
           </span>
+          {isDemoMatch(match) && (
+            <span className="demo-match-badge">DEMO</span>
+          )}
           <span className="innings-pill">
             {match.currentInnings === 1 ? "1st Innings" : `Innings ${match.currentInnings}`}
           </span>

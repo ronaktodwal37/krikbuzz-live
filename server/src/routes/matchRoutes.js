@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { getMatches, getMatchBalls } from "../controllers/matchController.js";
-import { protect, adminOnly } from "../middleware/authMiddleware.js";
+import { protect, adminOrDemoAdmin } from "../middleware/authMiddleware.js";
 import { adminActionLimiter } from "../middleware/rateLimitMiddleware.js";
 import { simulateMatch } from "../controllers/adminController.js";
 
@@ -11,7 +11,7 @@ router.get("/:id/balls", getMatchBalls);
 router.post(
   "/:id/simulate",
   protect,
-  adminOnly,
+  adminOrDemoAdmin,
   adminActionLimiter,
   simulateMatch
 );

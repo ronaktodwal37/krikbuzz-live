@@ -244,10 +244,12 @@ describe("Phase 6C.3 — Auth, RBAC & Route Guards", () => {
     const authSrc = fs.readFileSync(new URL("../src/controllers/authController.js", import.meta.url), "utf8");
     assert.match(authSrc, /role:\s*"fan"/);
     const adminRoutesSrc = fs.readFileSync(new URL("../src/routes/adminRoutes.js", import.meta.url), "utf8");
-    assert.match(adminRoutesSrc, /router\.use\(protect,\s*adminOnly\)/);
+    assert.match(adminRoutesSrc, /router\.use\(protect\)/);
+    assert.match(adminRoutesSrc, /\/matches\/:id\/next-cycle",\s*adminOnly/);
+    assert.match(adminRoutesSrc, /adminOrDemoAdmin/);
     assert.doesNotMatch(adminRoutesSrc, /signup|register|promote/i);
     const matchRoutesSrc = fs.readFileSync(new URL("../src/routes/matchRoutes.js", import.meta.url), "utf8");
-    assert.match(matchRoutesSrc, /protect,\s*adminOnly,\s*adminActionLimiter,\s*simulateMatch/);
+    assert.match(matchRoutesSrc, /protect,\s*adminOrDemoAdmin,\s*adminActionLimiter,\s*simulateMatch/);
   });
 
   it("returns 401 unauthenticated and 403 for fan on admin & simulate routes (in-process middleware)", async () => {

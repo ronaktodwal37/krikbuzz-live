@@ -1,4 +1,5 @@
 import { formatOvers } from "../../utils/cricket.js";
+import { isDemoMatch } from "../../utils/roles.js";
 import { MatchStatusBadge } from "./MatchStatusBadge.jsx";
 
 const formatDate = (iso) => {
@@ -40,6 +41,9 @@ export const AdminMatchTable = ({ matches = [], onOpenMatch }) => (
                 <div className="admin-match-cell">
                   <span className="admin-match-title">
                     {match.teamA} vs {match.teamB}
+                    {isDemoMatch(match) && (
+                      <span className="demo-match-badge">DEMO</span>
+                    )}
                   </span>
                   <span className="admin-match-id">{match.matchId}</span>
                 </div>

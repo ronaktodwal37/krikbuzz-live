@@ -11,6 +11,7 @@ import {
 } from "../utils/ballState.js";
 import { mergeChatMessage, mergeChatMessages } from "../utils/chatState.js";
 import { useMatchSocket } from "../hooks/useMatchSocket.js";
+import { isDemoMatch } from "../utils/roles.js";
 import { Scoreboard } from "./Scoreboard.jsx";
 import { InningsSummary } from "./InningsSummary.jsx";
 import { BallFeed } from "./BallFeed.jsx";
@@ -448,6 +449,9 @@ export const MatchDashboard = ({ activeSection = "home", onOpenAuth }) => {
               onClick={() => handleSelectMatch(m.matchId)}
             >
               {m.teamA} vs {m.teamB}
+              {isDemoMatch(m) && (
+                <span className="demo-switch-tag">DEMO</span>
+              )}
               <span className={`switch-dot status-${m.status}`} aria-hidden="true" />
             </button>
           ))}

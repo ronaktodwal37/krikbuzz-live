@@ -147,17 +147,18 @@ const createMockRes = () => {
 };
 
 describe("Phase 6D.5 Stage 3B — Admin Next-Cycle API", () => {
-  it("registers POST /matches/:id/next-cycle behind router-level protect + adminOnly", () => {
+  it("registers POST /matches/:id/next-cycle behind router-level protect and route-level strict adminOnly", () => {
     const stack = adminRoutes.stack;
     const middlewareFns = stack.filter((layer) => !layer.route).map((layer) => layer.handle);
     assert.ok(middlewareFns.includes(protect), "protect middleware must be registered");
-    assert.ok(middlewareFns.includes(adminOnly), "adminOnly middleware must be registered");
 
     const nextCycleLayer = stack.find(
       (layer) => layer.route?.path === "/matches/:id/next-cycle"
     );
     assert.ok(nextCycleLayer, "POST /matches/:id/next-cycle route must exist");
     assert.equal(nextCycleLayer.route.methods.post, true);
+    const routeFns = nextCycleLayer.route.stack.map((layer) => layer.handle);
+    assert.ok(routeFns.includes(adminOnly), "next-cycle route must enforce strict adminOnly");
   });
 
   it("rolls over a completed non-demo match, preserves historical balls & monotonic seq, emits match_update after commit, and does not auto-start simulator", async () => {

@@ -5,7 +5,11 @@ import {
   getAdminArchivedCycle,
 } from "../src/services/adminMatchService.js";
 import { getArchivedCycleController } from "../src/controllers/adminController.js";
-import { protect, adminOnly } from "../src/middleware/authMiddleware.js";
+import {
+  protect,
+  adminOnly,
+  adminOrDemoAdmin,
+} from "../src/middleware/authMiddleware.js";
 import adminRoutes from "../src/routes/adminRoutes.js";
 import { buildCycleFilter } from "../src/utils/cycle.js";
 
@@ -95,15 +99,16 @@ const createReadOnlyDeps = (archives, balls) => {
 };
 
 describe("Phase 6D.8 — Archived Cycle Historical Scorecard API", () => {
-  it("registers GET /matches/:id/cycles/:cycle behind router-level protect + adminOnly", () => {
+  it("registers GET /matches/:id/cycles/:cycle behind router-level protect and route-level adminOrDemoAdmin", () => {
     const stack = adminRoutes.stack;
     const middlewareFns = stack.filter((layer) => !layer.route).map((layer) => layer.handle);
     assert.ok(middlewareFns.includes(protect), "protect middleware required");
-    assert.ok(middlewareFns.includes(adminOnly), "adminOnly middleware required");
 
     const layer = stack.find((l) => l.route?.path === "/matches/:id/cycles/:cycle");
     assert.ok(layer, "GET /matches/:id/cycles/:cycle route must exist");
     assert.equal(layer.route.methods.get, true);
+    const routeFns = layer.route.stack.map((s) => s.handle);
+    assert.ok(routeFns.includes(adminOrDemoAdmin), "adminOrDemoAdmin middleware required");
   });
 
   it("rejects unauthenticated (401) and fan (403) requests", async () => {

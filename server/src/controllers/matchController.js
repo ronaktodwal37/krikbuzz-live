@@ -7,10 +7,15 @@ const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
 
 export const getMatches = async (req, res, next) => {
   try {
-    const matches = await Match.find({})
+    const rawMatches = await Match.find({})
       .sort({ createdAt: -1 })
       .select("-__v -createdBy")
       .lean();
+
+    const matches = rawMatches.map((match) => ({
+      ...match,
+      isDemo: Boolean(match.isDemo),
+    }));
 
     return res.status(200).json({ matches });
   } catch (error) {

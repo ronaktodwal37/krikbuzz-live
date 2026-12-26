@@ -58,6 +58,11 @@ export const submitChatMessage = async (req, res, next) => {
       return res.status(429).json({ message: error.message });
     }
 
+    if (error?.code === "RATE_LIMIT_CAPACITY_EXCEEDED") {
+      res.set("Retry-After", String(error.retryAfterSeconds ?? 10));
+      return res.status(503).json({ message: error.message });
+    }
+
     if (error?.code === "MESSAGE_REJECTED") {
       return res.status(422).json({
         message: error.message,
@@ -111,7 +116,11 @@ export const submitAskMatch = async (req, res, next) => {
       question: parsed.data.question,
     });
 
-    return res.status(200).json({ answer: result.answer });
+    const payload = { answer: result.answer };
+    if (result.fallback) {
+      payload.fallback = true;
+    }
+    return res.status(200).json(payload);
   } catch (error) {
     if (error?.statusCode) {
       return res.status(error.statusCode).json({ message: error.message });

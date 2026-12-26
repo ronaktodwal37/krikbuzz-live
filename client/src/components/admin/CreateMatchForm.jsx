@@ -1,7 +1,14 @@
 import { useState } from "react";
+import { useAuth } from "../../context/AuthContext.jsx";
+import {
+  getMaxTotalOvers,
+  isDemoAdmin,
+  DEMO_MAX_OVERS,
+  OWNER_MAX_OVERS,
+} from "../../utils/roles.js";
 import { createAdminMatch, formatAdminApiError } from "../../services/adminApi.js";
 
-const validateCreateForm = (values) => {
+const validateCreateForm = (values, maxOvers = OWNER_MAX_OVERS, demoAdmin = false) => {
   const errors = {};
   const teamA = values.teamA.trim();
   const teamB = values.teamB.trim();
@@ -35,10 +42,13 @@ const validateCreateForm = (values) => {
   if (
     values.totalOvers === "" ||
     !Number.isInteger(parsedOvers) ||
-    parsedOvers < 1 ||
-    parsedOvers > 50
+    parsedOvers < 1
   ) {
-    errors.totalOvers = "Total overs must be a whole number between 1 and 50.";
+    errors.totalOvers = `Total overs must be a whole number between 1 and ${maxOvers}.`;
+  } else if (parsedOvers > maxOvers) {
+    errors.totalOvers = demoAdmin
+      ? `Demo matches cannot exceed ${DEMO_MAX_OVERS} overs.`
+      : `Total overs must be a whole number between 1 and ${maxOvers}.`;
   }
 
   const hasWinner = values.tossWinner !== "";
@@ -61,6 +71,9 @@ const validateCreateForm = (values) => {
 };
 
 export const CreateMatchForm = ({ onCreated, onCancel }) => {
+  const { user } = useAuth();
+  const demoAdmin = isDemoAdmin(user);
+  const maxOvers = getMaxTotalOvers(user);
   const [values, setValues] = useState({
     teamA: "",
     teamB: "",
@@ -104,7 +117,7 @@ export const CreateMatchForm = ({ onCreated, onCancel }) => {
     event.preventDefault();
     if (submitting) return;
 
-    const validationErrors = validateCreateForm(values);
+    const validationErrors = validateCreateForm(values, maxOvers, demoAdmin);
     if (Object.keys(validationErrors).length > 0) {
       setFieldErrors(validationErrors);
       return;
@@ -252,7 +265,7 @@ export const CreateMatchForm = ({ onCreated, onCancel }) => {
             name="totalOvers"
             type="number"
             min={1}
-            max={50}
+            max={maxOvers}
             step={1}
             className={`form-input ${fieldErrors.totalOvers ? "has-error" : ""}`}
             value={values.totalOvers}
@@ -260,6 +273,11 @@ export const CreateMatchForm = ({ onCreated, onCancel }) => {
             disabled={submitting}
             aria-invalid={Boolean(fieldErrors.totalOvers)}
           />
+          {demoAdmin && !fieldErrors.totalOvers && (
+            <p className="field-hint">
+              Demo accounts can create matches up to {DEMO_MAX_OVERS} overs (max 5 matches).
+            </p>
+          )}
           {fieldErrors.totalOvers && (
             <p className="field-error" role="alert">{fieldErrors.totalOvers}</p>
           )}

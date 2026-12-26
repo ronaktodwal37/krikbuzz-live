@@ -6,23 +6,84 @@ import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
 const MAX_COMMENTARY_ATTEMPTS = 3;
 const MAX_CONCURRENT_COMMENTARY = 3;
 const RECOVERY_BATCH_LIMIT = 10;
+const BUDGET_WINDOW_MS = 60 * 1000;
+const DEFAULT_MAX_COMMENTARY_PER_MINUTE = 10;
 
-// Single-process guards to prevent duplicate calls and Gemini request bursts
+// Single-process guards to prevent duplicate calls, unbounded queues, and quota bursts
 const inFlightBallIds = new Set();
+const requestTimestamps = [];
 let activeGenerations = 0;
 
 /**
  * AI commentary is controlled by ENABLE_AI_COMMENTARY (default: false).
- * When enabled, EVERY persisted delivery is eligible for asynchronous one-line
- * AI commentary without ever blocking persistence or WebSocket ball broadcasts.
+ * By default (COMMENTARY_MODE="events"), ONLY key moments (wickets, boundaries,
+ * innings breaks, or match completion) are eligible — NOT ordinary dot/single balls.
+ * Set COMMENTARY_MODE="all" explicitly if every-ball commentary is intentionally desired.
  *
- * QUOTA NOTE: At 1 delivery every 3 seconds (~20 req/min, ~28,800 req/day for
- * one always-live demo match), every-ball generation can exceed free-tier
- * Gemini daily quotas. Failures leave fallback commentary intact, mark the ball
- * retryable up to MAX_COMMENTARY_ATTEMPTS, and never halt the simulator.
+ * Commentary is always fire-and-forget and never blocks scoring, delivery
+ * persistence, or WebSocket broadcasts.
  */
 export const isAiCommentaryEnabled = () =>
   String(process.env.ENABLE_AI_COMMENTARY || "").toLowerCase() === "true";
+
+export const getCommentaryMode = () => {
+  const raw = String(process.env.COMMENTARY_MODE || "events")
+    .trim()
+    .toLowerCase();
+  return raw === "all" ? "all" : "events";
+};
+
+export const getMaxCommentaryPerMinute = () => {
+  const parsed = Number.parseInt(
+    String(process.env.COMMENTARY_MAX_PER_MINUTE || ""),
+    10
+  );
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return DEFAULT_MAX_COMMENTARY_PER_MINUTE;
+  }
+  return Math.min(parsed, 60);
+};
+
+export const isCommentaryEligibleEvent = (ball, match = null) => {
+  if (!ball || typeof ball !== "object") {
+    return false;
+  }
+  if (getCommentaryMode() === "all") {
+    return true;
+  }
+  if (ball.isWicket === true) {
+    return true;
+  }
+  if (ball.batterRuns === 4 || ball.batterRuns === 6) {
+    return true;
+  }
+  if (match?.status === "completed") {
+    return true;
+  }
+  if (match?.totalOvers && ball.isLegalDelivery && (ball.ballInOver === 6 || ball.ballInOver === 0)) {
+    const totalBalls = match.totalOvers * 6;
+    if ((match.legalBalls ?? 0) >= totalBalls) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const pruneRequestBudget = (now = Date.now()) => {
+  const cutoff = now - BUDGET_WINDOW_MS;
+  while (requestTimestamps.length > 0 && requestTimestamps[0] <= cutoff) {
+    requestTimestamps.shift();
+  }
+};
+
+const tryConsumeRequestBudget = (now = Date.now()) => {
+  pruneRequestBudget(now);
+  if (requestTimestamps.length >= getMaxCommentaryPerMinute()) {
+    return false;
+  }
+  requestTimestamps.push(now);
+  return true;
+};
 
 const getSafeErrorLabel = (error) => {
   if (typeof error?.code === "string" && error.code.length > 0) {
@@ -118,11 +179,19 @@ export const queueBallCommentary = (matchId, ball, match, deps = {}) => {
     return false;
   }
 
+  if (!isCommentaryEligibleEvent(ball, match)) {
+    return false;
+  }
+
   const ballKey = String(ball._id);
   if (
     inFlightBallIds.has(ballKey) ||
     activeGenerations >= MAX_CONCURRENT_COMMENTARY
   ) {
+    return false;
+  }
+
+  if (!tryConsumeRequestBudget()) {
     return false;
   }
 
@@ -182,14 +251,21 @@ export const recoverPendingCommentary = async (matchId, match, deps = {}) => {
   }
 };
 
-export const getCommentaryRuntimeState = () => ({
-  activeGenerations,
-  inFlightCount: inFlightBallIds.size,
-  maxConcurrent: MAX_CONCURRENT_COMMENTARY,
-  maxAttempts: MAX_COMMENTARY_ATTEMPTS,
-});
+export const getCommentaryRuntimeState = () => {
+  pruneRequestBudget();
+  return {
+    activeGenerations,
+    inFlightCount: inFlightBallIds.size,
+    maxConcurrent: MAX_CONCURRENT_COMMENTARY,
+    maxAttempts: MAX_COMMENTARY_ATTEMPTS,
+    mode: getCommentaryMode(),
+    requestsInLastMinute: requestTimestamps.length,
+    maxPerMinute: getMaxCommentaryPerMinute(),
+  };
+};
 
 export const resetCommentaryState = () => {
   inFlightBallIds.clear();
+  requestTimestamps.length = 0;
   activeGenerations = 0;
 };

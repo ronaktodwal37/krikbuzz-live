@@ -4,6 +4,7 @@ import ChatMessage from "../models/ChatMessage.js";
 import {
   moderateMessage,
   answerMatchQuestion,
+  buildFallbackMatchAnswer,
 } from "./geminiService.js";
 import { broadcastChatMessage } from "./websocketService.js";
 import { normalizeCycle, buildCycleFilter } from "../utils/cycle.js";
@@ -14,6 +15,14 @@ const RATE_LIMIT_MAX_KEYS = 10000;
 const RATE_LIMIT_CLEANUP_INTERVAL_MS = 60 * 1000;
 const RECENT_BALLS_LIMIT = 18;
 const CHAT_HISTORY_LIMIT = 50;
+const ASK_CACHE_TTL_MS = 60 * 1000;
+const ASK_CACHE_MAX_KEYS = 500;
+
+// Bounded Ask Match cache keyed by match identity + live score/state + question
+// Map<cacheKey, { answer: string, fallback: boolean, expiresAt: number }>
+const askMatchCache = new Map();
+// In-flight dedup for identical concurrent Ask Match questions
+const askMatchInFlight = new Map();
 
 // Per-user single-process sliding window state:
 // Map<userKey, { timestamps: number[], inFlight: number }>
@@ -316,42 +325,134 @@ const buildMatchContext = async (match) => {
     commentary: b.commentary ?? "",
   }));
 
+  const lastSeq =
+    ballsInInnings.length > 0
+      ? ballsInInnings[ballsInInnings.length - 1].seq ?? 0
+      : 0;
+
   return {
     match: {
       matchId: match.matchId,
+      cycle,
       teamA: match.teamA,
       teamB: match.teamB,
+      totalOvers: match.totalOvers ?? 20,
       status: match.status,
       currentInnings: match.currentInnings,
       battingTeam: match.battingTeam,
       bowlingTeam: match.bowlingTeam,
-      totalRuns: match.totalRuns,
-      wickets: match.wickets,
-      legalBalls: match.legalBalls,
-      overs: formatOvers(match.legalBalls),
-      runRate: calculateRunRate(match.totalRuns, match.legalBalls),
+      totalRuns: match.totalRuns ?? 0,
+      wickets: match.wickets ?? 0,
+      legalBalls: match.legalBalls ?? 0,
+      overs: formatOvers(match.legalBalls ?? 0),
+      runRate: calculateRunRate(match.totalRuns ?? 0, match.legalBalls ?? 0),
+      firstInningsScore: Number.isInteger(match.firstInningsScore)
+        ? match.firstInningsScore
+        : null,
+      target: Number.isInteger(match.target) ? match.target : null,
+      result: match.result ?? null,
     },
     stats,
     recentBalls,
+    lastSeq,
   };
+};
+
+const pruneAskMatchCache = (now = Date.now()) => {
+  for (const [key, entry] of askMatchCache) {
+    if (entry.expiresAt <= now) {
+      askMatchCache.delete(key);
+    }
+  }
+  while (askMatchCache.size >= ASK_CACHE_MAX_KEYS) {
+    const oldestKey = askMatchCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    askMatchCache.delete(oldestKey);
+  }
+};
+
+const buildAskCacheKey = (context, question) => {
+  const m = context.match;
+  const normalizedQ = String(question || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  return JSON.stringify([
+    m.matchId,
+    m.cycle,
+    m.status,
+    m.currentInnings,
+    m.totalRuns,
+    m.wickets,
+    m.legalBalls,
+    m.firstInningsScore,
+    m.target,
+    m.result,
+    context.lastSeq,
+    normalizedQ,
+  ]);
 };
 
 /**
  * Answers a question about a match using strictly verified MongoDB data.
+ * Caches repeated identical questions for the same match state, deduplicates
+ * concurrent requests, and returns a verified fallback if Gemini is unavailable.
  */
-export const askMatch = async ({ matchId, question }) => {
+export const askMatch = async ({ matchId, question }, options = {}) => {
   const match = await Match.findOne({ matchId }).lean();
   if (!match) {
     throw createServiceError("MATCH_NOT_FOUND", "Match not found.", 404);
   }
 
   const context = await buildMatchContext(match);
-  const answer = await answerMatchQuestion({
-    ...context,
-    question,
-  });
+  const cacheKey = buildAskCacheKey(context, question);
+  const now = Date.now();
 
-  return { answer };
+  const cached = askMatchCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return { answer: cached.answer, fallback: cached.fallback, cached: true };
+  }
+  if (cached) {
+    askMatchCache.delete(cacheKey);
+  }
+
+  const existingFlight = askMatchInFlight.get(cacheKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const task = (async () => {
+    try {
+      const answer = await answerMatchQuestion(
+        {
+          match: context.match,
+          stats: context.stats,
+          recentBalls: context.recentBalls,
+          question,
+        },
+        options
+      );
+      pruneAskMatchCache(Date.now());
+      askMatchCache.set(cacheKey, {
+        answer,
+        fallback: false,
+        expiresAt: Date.now() + ASK_CACHE_TTL_MS,
+      });
+      return { answer, fallback: false, cached: false };
+    } catch {
+      const fallbackAnswer = buildFallbackMatchAnswer({
+        match: context.match,
+        stats: context.stats,
+      });
+      // Do not cache fallback answers so recovery works on the next request
+      return { answer: fallbackAnswer, fallback: true, cached: false };
+    } finally {
+      askMatchInFlight.delete(cacheKey);
+    }
+  })();
+
+  askMatchInFlight.set(cacheKey, task);
+  return task;
 };
 
 /**
@@ -362,3 +463,10 @@ export const resetChatRateLimits = () => {
 };
 
 export const getChatRateLimitSize = () => userRateLimits.size;
+
+export const clearAskMatchCache = () => {
+  askMatchCache.clear();
+  askMatchInFlight.clear();
+};
+
+export const getAskMatchCacheSize = () => askMatchCache.size;

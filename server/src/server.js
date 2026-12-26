@@ -15,6 +15,7 @@ import {
   startSimulator,
   stopSimulator,
 } from "./services/matchSimulator.js";
+import { logGeminiStartupDiagnostics } from "./services/geminiService.js";
 
 const PORT = process.env.PORT || 5001;
 
@@ -61,6 +62,9 @@ const startServer = async () => {
 
     // 3. Attach WebSocket server to the existing HTTP server (path: /ws)
     initWebSocket(server);
+
+    // Log safe Gemini configuration summary (boolean key presence + model ID only)
+    logGeminiStartupDiagnostics();
 
     // 4. Start HTTP server on port 5001
     await new Promise((resolve, reject) => {

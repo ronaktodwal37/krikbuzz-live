@@ -21,6 +21,12 @@ import {
   normalizeMatchCycle,
 } from "../../utils/ballState.js";
 import { useMatchSocket } from "../../hooks/useMatchSocket.js";
+import { useAuth } from "../../context/AuthContext.jsx";
+import {
+  canShowNextCycleControl,
+  isDemoAdmin,
+  isDemoMatch,
+} from "../../utils/roles.js";
 import { MatchStatusBadge } from "../../components/admin/MatchStatusBadge.jsx";
 import { MatchLifecycleActions } from "../../components/admin/MatchLifecycleActions.jsx";
 import { ArchivedCyclesPanel } from "../../components/admin/ArchivedCyclesPanel.jsx";
@@ -35,6 +41,8 @@ const formatDateTime = (iso) => {
 };
 
 export const AdminMatchDetails = ({ matchId, onNavigate }) => {
+  const { user } = useAuth();
+  const demoAdmin = isDemoAdmin(user);
   const [match, setMatch] = useState(null);
   const [archives, setArchives] = useState([]);
   const [simulator, setSimulator] = useState(null);
@@ -414,6 +422,12 @@ export const AdminMatchDetails = ({ matchId, onNavigate }) => {
         <div>
           <div className="admin-detail-badges">
             <MatchStatusBadge status={match.status} />
+            {isDemoMatch(match) && (
+              <span className="demo-match-badge">DEMO</span>
+            )}
+            {demoAdmin && (
+              <span className="demo-admin-badge">DEMO ADMIN</span>
+            )}
             <span className="innings-pill">Cycle {match.cycle ?? 1}</span>
             <span
               className={`sim-pill ${simulator?.isRunning ? "is-running" : "is-stopped"}`}
@@ -571,8 +585,7 @@ export const AdminMatchDetails = ({ matchId, onNavigate }) => {
         onRefresh={() => void loadDetails({ isRefresh: true })}
       />
 
-      {match.status === "completed" &&
-        String(match.matchId).toLowerCase() !== "demo" && (
+      {canShowNextCycleControl(user, match) && (
           <section className="admin-section-card" aria-label="Next cycle rollover">
             <div className="admin-section-head">
               <div>

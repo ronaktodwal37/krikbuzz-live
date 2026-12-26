@@ -338,8 +338,8 @@ const run = async () => {
       assert.ok(payload.verifiedMatchData.unavailableFields.includes("playerNames"));
     });
 
-    // 9. Gemini failure during Ask returns 503
-    await test("[MOCKED] Gemini failure during Ask the Match returns 503", async () => {
+    // 9. Gemini failure during Ask returns grounded fallback (Phase E contract: 200 + fallback: true)
+    await test("[MOCKED] Gemini failure during Ask the Match returns grounded 200 fallback", async () => {
       const m = await createTestMatch();
       setGeminiClientOverride(
         makeMockClient(async () => {
@@ -347,7 +347,15 @@ const run = async () => {
         })
       );
       const res = await postAsk(m.matchId, { question: "What is the current score?" }, alice.token);
-      assert.equal(res.status, 503);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.fallback, true);
+      assert.equal(typeof body.answer, "string");
+      assert.ok(body.answer.trim().length > 0);
+      assert.ok(body.answer.includes(m.teamA) && body.answer.includes(m.teamB));
+      assert.ok(body.answer.includes(`${m.totalRuns}/${m.wickets}`));
+      assert.ok(body.answer.includes(m.status));
+      assert.match(body.answer, /verified stored stats/i);
     });
 
     // 10. Optional LIVE Gemini API smoke tests (runs only when GEMINI_API_KEY is configured)

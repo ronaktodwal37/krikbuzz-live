@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getAdminMatches, formatAdminApiError } from "../../services/adminApi.js";
+import { useAuth } from "../../context/AuthContext.jsx";
+import { isDemoAdmin } from "../../utils/roles.js";
 import { AdminStats } from "../../components/admin/AdminStats.jsx";
 import { AdminMatchTable } from "../../components/admin/AdminMatchTable.jsx";
 
@@ -12,6 +14,8 @@ const FILTERS = [
 ];
 
 export const AdminDashboard = ({ onNavigate }) => {
+  const { user } = useAuth();
+  const demoAdmin = isDemoAdmin(user);
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
   const [matches, setMatches] = useState([]);
@@ -110,9 +114,14 @@ export const AdminDashboard = ({ onNavigate }) => {
     <div className="admin-page">
       <div className="admin-page-head">
         <div>
-          <h1 className="admin-page-title">Admin Dashboard</h1>
+          <div className="admin-title-row">
+            <h1 className="admin-page-title">Admin Dashboard</h1>
+            {demoAdmin && <span className="demo-admin-badge">DEMO ADMIN</span>}
+          </div>
           <p className="admin-page-subtitle">
-            Create matches, control lifecycles, and inspect backend simulator status.
+            {demoAdmin
+              ? "Create and manage your own demo matches (up to 5 matches, 1 active simulator, 20 overs max)."
+              : "Create matches, control lifecycles, and inspect backend simulator status."}
           </p>
         </div>
 

@@ -147,6 +147,10 @@ const matchSchema = new mongoose.Schema(
       ref: "User",
       default: null,
     },
+    isDemo: {
+      type: Boolean,
+      default: false,
+    },
     startedAt: {
       type: Date,
       default: null,
@@ -217,6 +221,8 @@ matchSchema.pre("validate", function () {
     }
   }
 });
+
+matchSchema.index({ isDemo: 1, createdBy: 1, createdAt: -1 });
 
 const Match = mongoose.model("Match", matchSchema);
 

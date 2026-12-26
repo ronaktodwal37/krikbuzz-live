@@ -1,4 +1,5 @@
 import { useAuth } from "../../context/AuthContext.jsx";
+import { canAccessAdminPanel } from "../../utils/roles.js";
 import { AdminAccessDenied } from "../../pages/admin/AdminAccessDenied.jsx";
 
 /**
@@ -48,7 +49,7 @@ export const AdminRoute = ({ children, onOpenAuth, onNavigate }) => {
     );
   }
 
-  if (user?.role !== "admin") {
+  if (!canAccessAdminPanel(user)) {
     return <AdminAccessDenied onNavigate={onNavigate} />;
   }
 
